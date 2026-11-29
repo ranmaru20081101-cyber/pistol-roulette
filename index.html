@@ -108,6 +108,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-o
 .char-damage{animation:damaged .4s ease-in-out}
 .char-item{animation:item-use .4s ease-in-out}
 .char.aura{animation:aura .8s infinite;border-color:var(--red)}
+.char.locked{border:3px dashed var(--gold);background-image:repeating-linear-gradient(45deg,rgba(0,0,0,.5) 0 7px,transparent 7px 14px);box-shadow:0 0 18px rgba(236,198,104,.6),0 10px 0 #1e222b;filter:saturate(.5)}
+.lockbadge{font-size:11px;font-weight:bold;color:#111;background:var(--gold);padding:2px 5px;margin-top:6px;letter-spacing:1px;border-radius:2px}
+.lockbar{font-size:12px;font-weight:bold;color:#111;background:var(--gold);padding:4px 8px;border-radius:3px;text-align:center;line-height:1.4}
 
 .center-ui{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;align-self:stretch;gap:8px;padding-bottom:6px}
 .weapon{font-size:clamp(12px,3.4vw,20px);font-weight:bold;letter-spacing:2px;color:var(--fg);text-align:center}
@@ -168,7 +171,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-o
       <div class="divider">OR</div>
       <label for="in-code">部屋コードで参加</label>
       <div class="row">
-        <input id="in-code" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K3X9">
+        <input id="in-code" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="KMQX">
         <button id="b-join" class="btn-action" type="button">JOIN</button>
       </div>
       <div id="t-msg" class="msg" role="status"></div>
@@ -196,9 +199,10 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-o
       <div class="cfg">
         <div class="cfg-row"><label for="c-hp">初期体力 (Max HP)</label><input id="c-hp" type="number" min="1" max="5" value="3"></div>
         <div class="cfg-row"><label for="c-total">マガジン総弾数</label><input id="c-total" type="number" min="4" max="10" value="8"></div>
-        <div class="cfg-row"><label for="c-real">実弾数</label><input id="c-real" type="range" min="1" max="7" value="3"></div>
+        <div class="cfg-row"><label for="c-real">実弾数の上限</label><input id="c-real" type="range" min="1" max="7" value="3"></div>
         <div class="ratio" id="c-ratio">実弾: 3 発 / 空砲: 5 発</div>
         <div class="cfg-row"><label for="c-show">残弾の割合(内訳)を常時表示</label><input id="c-show" type="checkbox" checked></div>
+        <div class="cfg-row"><label for="c-items">アイテムカードを配布する</label><input id="c-items" type="checkbox" checked></div>
       </div>
       <button id="b-start" class="btn-start" type="button" disabled>START GAME</button>
       <p id="lb-wait" class="hint" hidden style="text-align:center">ホストがゲームを始めるのを待っています...</p>
@@ -230,9 +234,10 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-o
       </div>
 
       <div class="action-stage">
-        <div class="char a" id="ch-A"><span>1P</span><span class="st" id="st-A">ALIVE</span></div>
+        <div class="char a" id="ch-A"><span>1P</span><span class="st" id="st-A">ALIVE</span><span class="lockbadge" id="lk-A" hidden>[LOCKED]</span></div>
         <div class="center-ui">
           <div class="weapon" id="weapon">READY</div>
+          <div class="lockbar" id="lockbar" hidden></div>
           <div class="gun" id="gun" aria-hidden="true"><pre class="gunart" id="gunart">  ______________________
  |  ___________________ |====
  | |___________________||
@@ -241,7 +246,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-o
       |   |
       |___|</pre></div>
         </div>
-        <div class="char b" id="ch-B"><span>2P</span><span class="st" id="st-B">ALIVE</span></div>
+        <div class="char b" id="ch-B"><span>2P</span><span class="st" id="st-B">ALIVE</span><span class="lockbadge" id="lk-B" hidden>[LOCKED]</span></div>
       </div>
 
       <div class="mag-bar" id="mag">LOADING...</div>
@@ -393,24 +398,24 @@ let roomCode='';
 let view=null;            // last public state that was rendered
 let lastV=-1, hostPeer=null, guestPeer=null;
 let hostPhase='lobby', hostNotice='';
-let cfg={maxHP:3,total:8,real:3,showRatio:true};
+let cfg={maxHP:3,total:8,real:3,showRatio:true,items:true};
 let G=null;               // host-only engine state (contains the secret magazine)
 let seq=0, helloTimer=null, syncTimer=null, hbTimers=[];
 let canActNow=false;
 
 /* ================= host engine ================= */
 function newGame(){
-  G={hp:{A:cfg.maxHP,B:cfg.maxHP},turn:'A',mag:[],idx:0,locked:false,burst:false,remReal:0,remBlank:0,
+  G={hp:{A:cfg.maxHP,B:cfg.maxHP},turn:rnd(2)?'A':'B',mag:[],idx:0,locked:false,swapUsed:false,reason:'',burst:false,remReal:0,remBlank:0,
      initReal:0,initBlank:0,items:{A:[],B:[]},busy:true,over:null,log:[],aim:'center'};
 }
 function setLog(lines){ G.log=lines.slice(0,6); }
 function addLog(l){ G.log=G.log.concat([l]).slice(-6); }
 function pub(){
-  return {v:++seq,ph:hostPhase,cfg:{maxHP:cfg.maxHP,total:cfg.total,real:cfg.real,showRatio:cfg.showRatio},
+  return {v:++seq,ph:hostPhase,cfg:{maxHP:cfg.maxHP,total:cfg.total,real:cfg.real,showRatio:cfg.showRatio,items:cfg.items},
     guest:guestPeer,notice:hostNotice,
     g:G?{hp:G.hp,turn:G.turn,items:G.items,left:cfg.total-G.idx,
       rr:cfg.showRatio?G.remReal:null,rb:cfg.showRatio?G.remBlank:null,
-      burst:G.burst,busy:G.busy,over:G.over,log:G.log,aim:G.aim}:null};
+      burst:G.burst,busy:G.busy,over:G.over,log:G.log,aim:G.aim,lk:G.locked,su:G.swapUsed}:null};
 }
 function push(){
   const s=JSON.parse(JSON.stringify(pub()));
@@ -428,50 +433,65 @@ function dirFor(turn,target){
 }
 function startGame(){
   if(role!=='host'&&role!=='local') return;
-  hostNotice=''; hostPhase='game'; newGame(); clearPeek(); push(); loadMagazine();
+  hostNotice=''; hostPhase='game'; newGame(); clearPeek(); push(); loadMagazine('抽選の結果、先攻は PLAYER '+G.turn+'。');
 }
 function backToLobby(){
   if(role!=='host'&&role!=='local') return;
   hostPhase='lobby'; G=null; clearTimers(); clearPeek(); push();
 }
-function loadMagazine(){
+function loadMagazine(reason){
   const g=G, total=cfg.total;
+  const n=1+rnd(cfg.real);                       // 実弾数は 1〜上限 の範囲で装填ごとに変わる
   g.mag=Array(total).fill(0);
   let placed=0;
-  while(placed<cfg.real){ const i=rnd(total); if(!g.mag[i]){ g.mag[i]=1; placed++; } }
-  g.remReal=cfg.real; g.remBlank=total-cfg.real; g.initReal=g.remReal; g.initBlank=g.remBlank;
-  g.idx=0; g.burst=false;
+  while(placed<n){ const i=rnd(total); if(!g.mag[i]){ g.mag[i]=1; placed++; } }
+  g.remReal=n; g.remBlank=total-n; g.initReal=n; g.initBlank=total-n;
+  g.idx=0; g.burst=false; g.reason=reason||'';
   dealItems();
+}
+function revealLines(g){
+  const out=[];
+  if(g.reason) out.push({t:g.reason,c:'gold'});
+  out.push({t:'【新しいマガジンを装填】',c:''},
+           {t:'実弾 [ REAL ] × '+g.initReal,c:'real'},
+           {t:'空砲 [ BLANK ] × '+g.initBlank,c:'blank'},
+           {t:'PLAYER '+g.turn+'、引き金を引け。',c:'gold'});
+  return out;
 }
 function dealItems(){
   const g=G; g.busy=true; let n=0;
-  setLog([{t:'ディーラー:アイテムカードを順に支給中... (1/6)',c:'dim'}]);
+  const head=g.reason?[{t:g.reason,c:'gold'}]:[];
+  if(!cfg.items){ g.busy=false; setLog(revealLines(g)); push(); return; }
+  setLog(head.concat([{t:'ディーラー:アイテムカードを順に支給中... (1/6)',c:'dim'}]));
   push();
   const iv=setInterval(()=>{
     if(G!==g){ clearInterval(iv); return; }
     const seat=n<3?'A':'B';
-    if(g.items[seat].length<8) g.items[seat].push(ITEM_KEYS[rnd(ITEM_KEYS.length)]);
-    n++;
-    if(n>=6){
-      clearInterval(iv); g.busy=false;
-      setLog([{t:'【新しいマガジンを装填】',c:''},
-              {t:'実弾 [ REAL ] × '+g.initReal,c:'real'},
-              {t:'空砲 [ BLANK ] × '+g.initBlank,c:'blank'},
-              {t:'PLAYER '+g.turn+'、引き金を引け。',c:'gold'}]);
-    }else{
-      setLog([{t:'ディーラー:アイテムカードを順に支給中... ('+(n+1)+'/6)',c:'dim'}]);
+    if(g.items[seat].length<8){
+      // スワップは手札に既にある場合は配布しない
+      const pool=g.items[seat].includes('swap')?ITEM_KEYS.filter(k=>k!=='swap'):ITEM_KEYS;
+      g.items[seat].push(pool[rnd(pool.length)]);
     }
+    n++;
+    if(n>=6){ clearInterval(iv); g.busy=false; setLog(revealLines(g)); }
+    else setLog(head.concat([{t:'ディーラー:アイテムカードを順に支給中... ('+(n+1)+'/6)',c:'dim'}]));
     push();
   },200);
 }
 function switchTurn(){
+  G.swapUsed=false;                              // スワップは自分のターンに1回まで
   if(G.locked){ G.locked=false; addLog({t:'[LOCK ACTIVE] 相手は行動不能。あなたの連続ターン。',c:'gold'}); }
   else G.turn=other(G.turn);
+  // ターン終了時に実弾だけが残っていたら、マガジンを強制的に入れ替える
+  if(!G.over&&G.remBlank<=0&&G.remReal>0) loadMagazine('実弾のみが残っていたため、マガジンを強制入れ替え。');
 }
 function onAct(seat,a){
   if(!G||hostPhase!=='game'||G.busy||G.over||seat!==G.turn||!a||typeof a!=='object') return;
   if(a.k==='shoot'&&(a.t==='self'||a.t==='opponent')) pullTrigger(a.t);
-  else if(a.k==='item'&&Number.isInteger(a.i)&&a.i>=0&&a.i<G.items[seat].length) useItem(a.i);
+  else if(a.k==='item'&&Number.isInteger(a.i)&&a.i>=0&&a.i<G.items[seat].length){
+    if(G.items[seat][a.i]==='swap'&&G.swapUsed) return;
+    useItem(a.i);
+  }
 }
 function useItem(i){
   const seat=G.turn, opp=other(seat);
@@ -494,7 +514,7 @@ function useItem(i){
   }else if(type==='burst'){
     G.burst=true; setLog([{t:name,c:''},{t:'[BURST] 次の攻撃が [2ダメージ] に強化。',c:'real'}]);
   }else if(type==='swap'){
-    const t=G.items[seat]; G.items[seat]=G.items[opp]; G.items[opp]=t;
+    const t=G.items[seat]; G.items[seat]=G.items[opp]; G.items[opp]=t; G.swapUsed=true;
     setLog([{t:name,c:''},{t:'[SWAP] 双方のアイテムカードが入れ替わった。',c:'gold'}]);
   }
   push();
@@ -616,23 +636,27 @@ function renderLobby(s){
   setv('c-hp',s.cfg.maxHP); setv('c-total',s.cfg.total);
   $('c-real').max=String(s.cfg.total-1); setv('c-real',s.cfg.real);
   const sh=$('c-show'); sh.checked=!!s.cfg.showRatio; sh.disabled=!isHost;
-  $('c-ratio').textContent='実弾: '+s.cfg.real+' 発 / 空砲: '+(s.cfg.total-s.cfg.real)+' 発';
+  const ci=$('c-items'); ci.checked=!!s.cfg.items; ci.disabled=!isHost;
+  $('c-ratio').textContent=ratioText(s.cfg.real,s.cfg.total);
   $('b-start').hidden=!isHost; $('b-start').disabled=!(role==='local'||s.guest);
   $('lb-wait').hidden=isHost;
   $('b-leave').textContent=role==='local'?'タイトルへ戻る':'部屋を出る';
 }
 function renderGame(s){
   const g=s.g, local=role==='local', seat=mySeat(), max=s.cfg.maxHP;
+  const lockedSeat=g.lk?other(g.turn):null;
   $('g-code').textContent=local?'LOCAL':roomCode;
   for(const p of ['A','B']){
     const f=$('hp-'+p); f.style.width=Math.max(0,g.hp[p]/max*100)+'%'; f.classList.toggle('danger',g.hp[p]===1);
     $('hpn-'+p).textContent='HP '+Math.max(0,g.hp[p])+' / '+max;
     $('ch-'+p).classList.toggle('active',g.turn===p&&!g.over);
     $('ch-'+p).classList.toggle('aura',g.burst&&g.turn===p);
-    $('st-'+p).textContent=g.hp[p]<=0?'DEAD':(g.hp[p]===1?'DANGER':'ALIVE');
+    $('st-'+p).textContent=g.hp[p]<=0?'DEAD':(p===lockedSeat?'LOCKED':(g.hp[p]===1?'DANGER':'ALIVE'));
+    $('ch-'+p).classList.toggle('locked',p===lockedSeat); $('lk-'+p).hidden=p!==lockedSeat;
     $('nm-'+p).textContent='PLAYER '+p+' ('+(p==='A'?'1P':'2P')+')'+(!local&&seat===p?' ・YOU':'');
   }
   $('weapon').textContent=g.burst?'BURST MODE':'READY';
+  const lb=$('lockbar'); lb.hidden=!lockedSeat; if(lockedSeat) lb.textContent='LOCK: PLAYER '+lockedSeat+' は次のターンをスキップ';
   if(!g.busy||g.aim!=='center') setDir(g.aim);
   // magazine bar
   const mb=$('mag'); mb.textContent='';
@@ -658,6 +682,7 @@ function renderGame(s){
   else tn.textContent='PLAYER '+g.turn+' のターンを待っています';
   // racks
   const interactive=local?g.turn:seat;
+  document.querySelectorAll('.inventory').forEach(e=>{ e.hidden=!s.cfg.items; });
   for(const p of ['A','B']){
     const t=$('inv-'+p); t.textContent='PLAYER '+p+' の所持コマンドカード (最大8枚)';
     t.classList.toggle('me',p===interactive&&!g.over);
@@ -665,8 +690,8 @@ function renderGame(s){
     g.items[p].forEach((key,i)=>{
       const btn=document.createElement('button'); btn.type='button';
       btn.className='btn-item'+(p===interactive?' use':'');
-      btn.textContent=ITEM_NAMES[key];
-      btn.disabled=!(canActNow&&p===interactive);
+      btn.textContent=ITEM_NAMES[key]+(key==='swap'&&g.su?' (使用済)':'');
+      btn.disabled=!(canActNow&&p===interactive)||(key==='swap'&&g.su);
       if(p===interactive) btn.addEventListener('click',()=>act({k:'item',i:i}));
       rack.appendChild(btn);
     });
@@ -687,16 +712,20 @@ function act(a){
   else if(role==='host') onAct('A',a);
   else if(role==='local'&&G) onAct(G.turn,a);
 }
+function ratioText(real,total){
+  if(real===1) return '実弾: 1 発 / 空砲: '+(total-1)+' 発';
+  return '実弾: 1〜'+real+' 発(装填ごとに変動) / 空砲: '+(total-real)+'〜'+(total-1)+' 発';
+}
 function readCfg(){
   const clamp=(v,lo,hi,def)=>{ v=parseInt(v,10); return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):def; };
   const hp=clamp($('c-hp').value,1,5,3), tot=clamp($('c-total').value,4,10,8);
   const sl=$('c-real'); sl.max=String(tot-1);
   const real=clamp(sl.value,1,tot-1,3);
   sl.value=String(real);
-  cfg={maxHP:hp,total:tot,real:real,showRatio:$('c-show').checked};
-  $('c-ratio').textContent='実弾: '+real+' 発 / 空砲: '+(tot-real)+' 発';
+  cfg={maxHP:hp,total:tot,real:real,showRatio:$('c-show').checked,items:$('c-items').checked};
+  $('c-ratio').textContent=ratioText(real,tot);
 }
-['c-hp','c-total','c-show'].forEach(id=>$(id).addEventListener('change',()=>{ if(role==='host'||role==='local'){ readCfg(); push(); } }));
+['c-hp','c-total','c-show','c-items'].forEach(id=>$(id).addEventListener('change',()=>{ if(role==='host'||role==='local'){ readCfg(); push(); } }));
 $('c-real').addEventListener('input',()=>{ if(role==='host'||role==='local') readCfg(); });
 $('c-real').addEventListener('change',()=>{ if(role==='host'||role==='local'){ readCfg(); push(); } });
 $('b-self').addEventListener('click',()=>act({k:'shoot',t:'self'}));
@@ -736,7 +765,7 @@ async function leaveRoom(){
 $('b-local').addEventListener('click',()=>{
   ac(); resetSession(); role='local'; roomCode='LOCAL'; hostPhase='lobby'; readCfg(); push();
 });
-const CODE_CHARS='abcdefghjkmnpqrstuvwxyz23456789';
+const CODE_CHARS='abcdefghjkmnpqrstuvwxyz';
 function genCode(){ let c=''; for(let i=0;i<4;i++) c+=CODE_CHARS[rnd(CODE_CHARS.length)]; return c; }
 function busyUI(on){ $('b-create').disabled=on||!roomNs; $('b-join').disabled=on||!roomNs; $('b-local').disabled=on; }
 $('b-create').addEventListener('click',async()=>{
@@ -840,7 +869,7 @@ function sanitize(d){
   const out={v:n(d.v,0,1e9,0),ph:d.ph==='game'?'game':'lobby',
     guest:typeof d.guest==='string'?d.guest.slice(0,64):null,
     notice:typeof d.notice==='string'?d.notice.slice(0,80):'',
-    cfg:{maxHP:n(c.maxHP,1,5,3),total:tot,real:n(c.real,1,tot-1,3),showRatio:!!c.showRatio},g:null};
+    cfg:{maxHP:n(c.maxHP,1,5,3),total:tot,real:n(c.real,1,tot-1,3),showRatio:!!c.showRatio,items:c.items!==false},g:null};
   const g=d.g;
   if(g&&typeof g==='object'){
     const hp=g.hp&&typeof g.hp==='object'?g.hp:{}, it=g.items&&typeof g.items==='object'?g.items:{};
@@ -849,7 +878,7 @@ function sanitize(d){
     out.g={hp:{A:n(hp.A,-9,9,0),B:n(hp.B,-9,9,0)},turn:g.turn==='B'?'B':'A',
       items:{A:clean(it.A),B:clean(it.B)},left:n(g.left,0,10,0),
       rr:g.rr==null?null:n(g.rr,0,10,0),rb:g.rb==null?null:n(g.rb,0,10,0),
-      burst:!!g.burst,busy:!!g.busy,over:g.over==='A'||g.over==='B'?g.over:null,
+      burst:!!g.burst,busy:!!g.busy,lk:!!g.lk,su:!!g.su,over:g.over==='A'||g.over==='B'?g.over:null,
       log:(Array.isArray(g.log)?g.log:[]).slice(0,6).map(l=>({t:String(l&&l.t||'').slice(0,160),c:cls.includes(l&&l.c)?l.c:''})),
       aim:['left','right','center'].includes(g.aim)?g.aim:'center'};
   }
